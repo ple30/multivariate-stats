@@ -1,0 +1,314 @@
+---
+title: "MAST90138 Assignment 2"
+author: "Phuong Le"
+date: "2025-10-27"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Tutorial: Thur 11-12, Heejung Shim
+
+## Problem 1a
+
+```{r}
+library(MASS)
+# Read data
+XGtrainRain <- read.table("C:/Users/Phuong/OneDrive/Documents/unimelb/multivar/XGtrainRain-1.txt",sep = ",", header=TRUE)
+XGtestRain <- read.table("C:/Users/Phuong/OneDrive/Documents/unimelb/multivar/XGtestRain-1.txt",sep = ",", header=TRUE)
+
+XGtrainRain$G <- as.factor(XGtrainRain$G) # make G a factor
+XGtestRain$G <- as.factor(XGtestRain$G)
+# Fit logistic and QDA
+logis_model <- suppressWarnings(glm(G ~ ., data=XGtrainRain,family=binomial(link = "logit")))
+#qda_model <- qda(G ~ ., data=XGtrainRain)
+```
+
+An error occured when trying to train QDA classifier because there are not enough samples relative to the number of predictors (365) to estimate the covariance matrices. The decision rule in QDA requires us to estimate a covariance matrix that is invertible for each class, however since the total training sample size is 150, the number of samples in each class will be too small compared to the number of predictors, thus the covariance matrices will not be invertible and the error occured.
+
+When looking at the estimated coefficients of predictor variables in logistic classifier, the ones after X150 have NA coefficients. This is because of the same reason that we only have 150 training samples but 356 predictor variables + 1 intercept, so the design matrix $X$ with dimension 150x366 is not full rank and R cannot uniquely estimate coefficients of X150 to X365 with Iteratively Reweighted Least Squares.
+
+I do not recommend using these two classifiers on the test set (unless we perform dimensionality reduction) because for QDA classifier, we cannot estimate the  covariance matrices and thus the error occured; for logistic classifier a lot of the coefficients are NA so the model is not reliable to test on a new test set.
+
+## Problem 1b
+
+```{r}
+Xtrain <- XGtrainRain[, -366]
+Xtrain_cent <- as.matrix(scale(Xtrain, scale=F)) # centered Xtrain
+
+# PCA
+PCX <- prcomp(Xtrain, retx=T)
+gamma <- PCX$rotation
+pca_comp <- Xtrain_cent %*% gamma
+# Check that manually computed PCA components match with result from prcomp
+sum(pca_comp - PCX$x) # differences are all 0
+
+# PLS
+library(pls)
+
+# using plsr
+PLX <- plsr(as.numeric(G) ~ ., data=XGtrainRain)
+phi <- PLX$projection
+pls_comp <- Xtrain_cent%*%phi 
+# Check that manually computed PLS components match with result from plsr
+sum(pls_comp - PLX$scores) # differences are all 0
+```
+## Problem 1c
+
+```{r}
+Gtrain <- XGtrainRain$G
+max_comp <- 50
+n <- nrow(Xtrain)
+
+# To store CV values
+CV_pca_qda <- numeric(max_comp)
+CV_pls_qda <- numeric(max_comp)
+CV_pca_logis <- numeric(max_comp)
+CV_pls_logis <- numeric(max_comp)
+
+# LOOCV
+for (k in 1:max_comp) {
+  error_qda_pca <- 0 # keep track of errors
+  error_qda_pls <- 0
+  error_logis_pca <- 0
+  error_logis_pls <- 0
+
+  for (i in 1:n) {
+    pca_compCV <- pca_comp[-i,1:k] # without ith row in pca
+    pls_compCV <- pls_comp[-i,1:k] # without ith row in pls
+    G_trainCV <- Gtrain[-i]
+    trainCV_pca <- data.frame(G_trainCV, pca_compCV)
+    trainCV_pls <- data.frame(G_trainCV, pls_compCV)
+    
+    testCV_pca <- data.frame(t(pca_comp[i,1:k])) # use ith row for testing
+    testCV_pls <- data.frame(t(pls_comp[i,1:k]))
+    
+    # when k=1, the column names don't match, this is to ensure they match
+    names(trainCV_pca)[2] <- names(testCV_pca)[1] 
+    names(trainCV_pls)[2] <- names(testCV_pls)[1]
+    
+    # fit QDA without ith sample from PCA and PLS
+    qda_pca <- qda(G_trainCV ~ ., data = trainCV_pca)
+    qda_pls <- qda(G_trainCV ~ ., data = trainCV_pls)
+    
+    # fit logistic without ith sample from PCA and PLS
+    logis_pca <- suppressWarnings(glm(G_trainCV ~ ., data=trainCV_pca,family=binomial(link = "logit")))
+    logis_pls <- suppressWarnings(glm(G_trainCV ~ ., data=trainCV_pls,family=binomial(link = "logit")))
+    
+    # predict for the left-out row
+    qda_pred_pca <- predict(qda_pca, newdata=testCV_pca)$class
+    qda_pred_pls <- predict(qda_pls, newdata=testCV_pls)$class
+
+    logis_probs_pca <- predict(logis_pca, newdata=testCV_pca, type="response")
+    logis_pred_pca <- ifelse(logis_probs_pca > 0.5, "1", "0")
+    logis_pred_pca <- factor(logis_pred_pca, levels = levels(Gtrain))
+    
+    logis_probs_pls <- predict(logis_pls, newdata=testCV_pls, type="response")
+    logis_pred_pls <- ifelse(logis_probs_pls > 0.5, "1", "0")
+    logis_pred_pls <- factor(logis_pred_pls, levels = levels(Gtrain))
+    
+    error_qda_pca <- error_qda_pca + (qda_pred_pca != Gtrain[i]) # check with true label
+    error_qda_pls <- error_qda_pls + (qda_pred_pls != Gtrain[i])
+    error_logis_pca <- error_logis_pca + (logis_pred_pca != Gtrain[i])
+    error_logis_pls <- error_logis_pls + (logis_pred_pls != Gtrain[i])
+  }
+  # Mean error for this number of components
+  CV_pca_qda[k] <- error_qda_pca/n
+  CV_pls_qda[k] <- error_qda_pls/n
+  CV_pca_logis[k] <- error_logis_pca/n
+  CV_pls_logis[k] <- error_logis_pls/n
+}
+
+# Find q that minimise CV, choose the smallest q if multiple values return
+q_pca_qda <- min(which(CV_pca_qda==min(CV_pca_qda)))
+q_pls_qda <- min(which(CV_pls_qda==min(CV_pls_qda)))
+q_pca_logis <- min(which(CV_pca_logis==min(CV_pca_logis)))
+q_pls_logis <- min(which(CV_pls_logis==min(CV_pls_logis)))
+
+cat("Number of components chosen for QDA using PCA:", q_pca_qda, "\n")
+cat("Number of components chosen for QDA using PLS:", q_pls_qda, "\n")
+cat("Number of components chosen for Logistic using PCA:", q_pca_logis, "\n")
+cat("Number of components chosen for Logistic using PLS:", q_pls_logis, "\n")
+```
+
+```{r}
+k_vals <- 1:max_comp  # x-axis
+
+plot(k_vals, CV_pca_qda, type = "l", lwd = 2, col = "blue",
+     ylim = range(c(CV_pca_qda, CV_pls_qda)),
+     xlab = "Number of Components (k)",
+     ylab = "LOOCV Error",
+     main = "QDA LOOCV Error vs. Number of Components")
+
+lines(k_vals, CV_pls_qda, type = "l", lwd = 2, col = "red")
+
+legend("topright",
+       legend = c("PCA-QDA", "PLS-QDA"),
+       col = c("blue", "red"),
+       lwd = 2)
+
+plot(k_vals, CV_pca_logis, type = "l", lwd = 2, col = "darkgreen",
+     ylim = range(c(CV_pca_logis, CV_pls_logis)),
+     xlab = "Number of Components (k)",
+     ylab = "LOOCV Error",
+     main = "Logistic LOOCV Error vs. Number of Components")
+
+lines(k_vals, CV_pls_logis, type = "l", lwd = 2, col = "purple")
+
+legend("topright",
+       legend = c("PCA-Logistic", "PLS-Logistic"),
+       col = c("darkgreen", "purple"),
+       lwd = 2)
+```
+
+## Problem 1d
+
+I think for both QDA and logistic classifiers, I would prefer PCA because it chooses lower number of components compared to PLS. From the plots we can see that the number of components that PCA chooses is right at the point where the error doesn't drastically decrease anymore, but PLS keeps going to get very small decrease in error so it produces higher number of components. I think using the high number of components PLS chooses might risk overfitting because the model is too flexible.
+
+## Problem 1e
+
+```{r}
+# PCA and PLS components for the q chosen in c)
+pca_comp_qda <- pca_comp[,1:q_pca_qda] 
+pca_comp_logis <- pca_comp[,1:q_pca_logis]
+pls_comp_qda <- pls_comp[,1:q_pls_qda] 
+pls_comp_logis <- pls_comp[,1:q_pls_logis] 
+
+train_pca_qda <- data.frame(Gtrain, pca_comp_qda)
+train_pca_logis <- data.frame(Gtrain, pca_comp_logis)
+train_pls_qda <- data.frame(Gtrain, pls_comp_qda)
+train_pls_logis <- data.frame(Gtrain, pls_comp_logis)
+
+# fit QDA again using chosen PCs and PLS
+qda_pca <- qda(Gtrain ~ ., data = train_pca_qda)
+qda_pls <- qda(Gtrain ~ ., data = train_pls_qda)
+
+# fit logistic again using chosen PCs and PLS
+logis_pca <- suppressWarnings(glm(Gtrain ~ ., data=train_pca_logis,family=binomial(link = "logit")))
+logis_pls <- suppressWarnings(glm(Gtrain ~ ., data=train_pls_logis,family=binomial(link = "logit")))
+
+# Make prediction
+Gtest <- XGtestRain$G
+Xtest <- XGtestRain[, -366]
+
+Xtest_cent <- as.matrix(scale(Xtest, center=colMeans(Xtrain), scale=F)) # Xtest - Xtrain_bar
+pca_test <- Xtest_cent %*% gamma # projecting Xtest_cent
+pls_test <- Xtest_cent %*% phi
+
+pca_qda_test <- data.frame(pca_test[, 1:q_pca_qda])
+pca_logis_test <- data.frame(pca_test[, 1:q_pca_logis])
+pls_qda_test <- data.frame(pls_test[, 1:q_pls_qda])
+pls_logis_test <- data.frame(pls_test[, 1:q_pls_logis])
+
+# Predict for QDA
+pca_qda_pred <- predict(qda_pca, newdata = pca_qda_test)$class
+pls_qda_pred <- predict(qda_pls, newdata = pls_qda_test)$class
+
+# Predict for Logistic
+pca_logis_prob <- predict(logis_pca, newdata = pca_logis_test, type="response")
+pca_logis_pred <- ifelse(pca_logis_prob > 0.5, "1", "0")
+pca_logis_pred <- factor(pca_logis_pred, levels = levels(Gtest))
+
+pls_logis_prob <- predict(logis_pls, newdata = pls_logis_test, type="response")
+pls_logis_pred <- ifelse(pls_logis_prob > 0.5, "1", "0")
+pls_logis_pred <- factor(pls_logis_pred, levels = levels(Gtest))
+
+cat("Classification error for QDA using PCA:", mean(pca_qda_pred != Gtest), "\n")
+cat("Classification error for QDA using PLS:", mean(pls_qda_pred != Gtest), "\n")
+cat("Classification error for Logistic using PCA:", mean(pca_logis_pred != Gtest), "\n")
+cat("Classification error for Logistic using PLS:", mean(pls_logis_pred != Gtest), "\n")
+```
+## Problem 2a
+
+```{r}
+library(randomForest)
+rf_model <- randomForest(formula=G ~ ., data=XGtrainRain, ntree=500, # start with 500 trees
+                     importance=TRUE)
+
+oob_error <- rf_model$err.rate[, "OOB"]  
+
+plot(
+  oob_error, 
+  type = "l", xlab = "Number of Trees", ylab = "OOB Classification Error",
+  main = "OOB Error vs Number of Trees", col = "blue"
+)
+```
+From the plot, it seems like the OOB curve stabilises at around 100 trees, so I would choose that as my number of trees.
+
+```{r}
+# Fit RF again using the chosen number of trees
+rf_model <- randomForest(formula=G ~ ., data=XGtrainRain, ntree=100,
+                     importance=TRUE)
+```
+
+## Problem 2b
+
+The variables $X_j$ that are shown as important (high mean decrease in OOB accuracy or node impurity) are the days that have rainfall amount and pattern very different between two regions (north and south). For instance, it could be that the day $j$ is the peak day of a rainy period of a region so there are a lot of rainfall, but that day is in dry period of the other region so there's no rain at all. The classifier relies on these informative days to distinguish the regions.
+
+```{r}
+# Plot MeanDecreaseAccuracy
+var_imp <- importance(rf_model)
+# Sort variables by importance
+var_order <- order(var_imp[, "MeanDecreaseAccuracy"], decreasing = TRUE)
+
+barplot(
+  var_imp[var_order, "MeanDecreaseAccuracy"],
+  names.arg = rownames(var_imp)[var_order],
+  las = 2,          # rotate x-axis labels
+  col = "blue",
+  border=NA,
+  main = "Variable Importance: Decrease in OOB Accuracy",
+  ylab = "Mean Decrease in Accuracy",
+  cex.names = 0.7
+)
+
+# Sort by Gini importance
+var_order_gini <- order(var_imp[, "MeanDecreaseGini"], decreasing = TRUE)
+
+barplot(
+  var_imp[var_order_gini, "MeanDecreaseGini"],
+  names.arg = rownames(var_imp)[var_order_gini],
+  las = 2,
+  col = "red",
+  border = NA,
+  main = "Variable Importance: Decrease in Node Impurity (Gini)",
+  ylab = "Mean Decrease in Gini",
+  cex.names = 0.7
+)
+```
+
+## Problem 2c
+
+Training it again does not give the same classification error because there are two sources of randomness in building a random forest classifier, one is in bootstrap sampling, second is in random subset of variables to choose from at each split. Random forest grow bootstrap trees, where each tree is trained on different random samples with replacement from original training data. Before each split, only a random subset of variables is considered for splitting. These sources of randomness lead to different trees being built when training random forest again.
+
+To make the forest more stable, we can have higher number of trees, set seed or increase m (number of random candidate variables for each split). From the OOB error vs ntree curve, we can see that as ntree increases, OOB curve flattens out and get more stable, this is because having more trees reduce variance by averaging out randomness in bootstrap samples and feature selection. We can also set a fixed seed in R to ensure the same randomness is applied every time we run it. Considering higher number of random candidate variables for each split would also reduce the randomness, but it may increase the correlation between trees.
+
+```{r}
+rf_pred <- predict(rf_model,newdata=Xtest)
+mean(rf_pred != Gtest) 
+```
+## Problem 3
+From my results, Logistic using PCA worked the best and Logistic using PLS worked the worst on test set. This is probably because it is a classification problem and the response variable is categorical, so PLS kind of loses its advantages that is to consider the covariance between X and Y, which often has advantage over PCA for regression problem. Also because Y is categorical (has limited value of 0 or 1) so it's easy for PLS to overfit to random noise in Y. Logistic + PCA works better than QDA + PCA is probably because QDA needs a lot of training data to estimate several covariance matrices well, but in this case we have 150 training instances which might not be enough to do that well. Random Forest can capture non-linearities and reduce correlation between trees, but since many of the 365 variables might be redundant, it might not add much diversity to the trees, so it worked decently well but not the best. For Logistic + PCA, it only chooses 4 PCs which helps it compressed rainfall variables into a few informative trends, distinguishing North and South effectively so it worked the best. 
+
+## Problem 4b i)
+
+```{r}
+help(Harman23.cor)
+```
+
+To avoid over-parametrization, we require $p(p+1)/2 \geq pq + p - q(q-1)/2$ where $0 \leq q \leq p$. For this dataset, $p = 8$ so we need $36 \geq 8q + 8 - q(q-1)/2$, solving for $q$ given that $q \leq p$ we get $q \leq \frac{-\sqrt{65} + 17}{2} \approx 4.47$. This means the maximum number of factors we can fit to avoid “overparametrize” the model is 4.
+
+## Problem 4b ii)
+
+Based on the LR statistics reported, we choose the one with largest p-value on chi-square distribution, which is when number of factor = 4, the p-value is 0.0988. 
+
+```{r}
+require(stats)
+(Harman23.FA <- factanal(factors = 1, covmat = Harman23.cor))
+for(factors in 2:4) print(update(Harman23.FA, factors = factors))
+```
+
+
+

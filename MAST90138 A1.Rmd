@@ -1,0 +1,175 @@
+---
+title: "MAST90138 A1"
+author: "Phuong Le"
+date: "2025-08-30"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Question 1c
+
+```{r}
+options(scipen=999)
+wheat_data <- read.table("Wheat data-5.txt")
+X <- as.matrix(wheat_data[, 1:7])
+colnames(X) <- paste0("X", 1:7)
+dim(X)
+y <- as.vector(wheat_data[, 8])
+```
+
+## Question 1d
+
+The diagonal matrix $\Lambda$ is called Lambda below and $\Gamma$ is called Gamma below
+
+```{r}
+S <- cov(X)
+EE <- eigen(S)
+(Lambda <- diag(EE$values))
+(Gamma <- EE$vectors)
+```
+
+## Question 1e
+
+Percentage of variability explained by: PC1: 0.8294; PC2: 0.1636; PC3: 0.0057; PC4: 0.00099; PC5: 0.00021; PC6: 0.00012; PC7: 0.000002.
+
+Cumulative percentages of variance: $\psi_1$ = 0.8294; $\psi_2$: 0.9930176; $\psi_3$: 0.9986756; $\psi_4$: 0.9996659; $\psi_5$: 0.9998770; $\psi_6$: 0.9999977; $\psi_7$: 1.00.
+
+The first two PCs together explain 99.3% of the variability of the data and the screeplot confirms as quick and sharp decrease of variance after 2 PCs (the elbow). This suggests that the first two PCs capture a large fraction of the variability of the original data. Therefore I think this suggests we should keep only the first 2 PCs.
+
+```{r}
+PCX <- prcomp(X,retx=T)
+gamma <- PCX$rotation
+lambda <- PCX$sdev^2
+
+#Percentage of variability each PC explains
+lambda/sum(lambda)
+
+#Cumulative Percentages
+cumsum(lambda)/sum(lambda)
+
+# Screeplot
+screeplot(PCX)
+```
+
+## Question 1f
+
+```{r}
+gamma
+```
+
+$Y_{i1}= -0.884X_{i1} - 0.395X_{i2} - 0.004X_{i3} - 0.129X_{i4} - 0.111X_{i5} + 0.128X_{i6} - 0.129X_{i7}$
+
+$Y_{i2}= 0.101X_{i1} + 0.056X_{i2} - 0.003X_{i3} + 0.031X_{i4} + 0.002X_{i5} + 0.989X_{i6} + 0.082X_{i7}$
+
+PC1 is roughly a measure of $X_1$ with some contribution from $X_2$. The small positive weight on $X_6$ measures a small difference between $X_6$ and the sum of $X_1$ and $X_2$, however this is small effect. Therefore we can see that $X_1$ gives the highest contribution to PC1, with a small contribution from $X_2$.
+
+PC2 is roughly a measure of $X_6$ with very small contribution from $X_1$. The small negative weight on $X_3$ measures a small difference between $X_3$ and the sum of $X_6$ and $X_1$, however the negative weight is very small so we can only see minimal effect unless the value of $X_{i3}$ is very high. Therefore we can see that $X_6$ gives the highest contribution to PC2.
+
+## Question 1g
+
+From the scatter plot of the first two PCs, we can see that species 2 and 3 are the most separated from each other. Species 1 is kind of in the middle but not very well separated from species 3.
+
+The first PC helps to separate the 3 species the most, as we can clearly see that species 3 has the highest PC1, then species 1 has medium PC1 and species 2 has lowest PC1. Since species 2 has very low PC1 (very negative), it suggests that species 2 will have higher values of $X_1$ and $X_2$ than the other two species. Since species 3 has very high PC1 (most positive), it suggests that species 3 will have very high values of $X_6$ and much lower values of $X_1$ and $X_2$ than the other two species. This is because $X_6$ is the only variable with positive weight in PC1, so in order to have a very positive PC1, we need to have very high $X_6$ and very low $X_1$ and $X_2$.
+
+For PC2, it seems like species 1 will have lower PC2 than the other two species. Since species 1 has low PC2 (more negative PC2), it suggests that species 1 will have much lower values of $X_6$ than the other two species and very high values of $X_3$ to get a negative PC2 since the positive weight on $X_6$ is very large and the negative weight on $X_3$ is very small. I think species 2 and 3 are not well separated by PC2 because they have pretty much similar PC2.
+
+```{r}
+Y <- PCX$x
+plot(Y[,1],Y[,2], col = factor(y), pch=19, xlab='PC1',ylab='PC2')
+legend("topright",
+       legend = levels(factor(y)),       
+       col = 1:length(levels(factor(y))),
+       pch=19)
+```
+
+## Question 1h
+
+We can see $X_1, X_2, X_4, X_5, X_6$ are close to the circle of radius 1, which indicates that they are strongly correlated with the first two PCs. We also know that together the first two PCs explain a large fraction of the variability of the data (0.993), so the direction of the arrows can be used with the scatterplot of the first two PCs to learn the relationship between the original variables and the type of species.
+
+From the correlation matrix and graph, we can see $X_1, X_2, X_4, X_5, X_7$ are strongly negatively correlated with PC1. This means that individuals of species 2 with very negative PC1 tend to have higher values of $X_1, X_2, X_4, X_5, X_7$ than the other two species.
+
+$X_6$ is strongly positively correlated with PC2 and $X_3$ is weakly negatively correlated with PC2. This means that individuals of species 1 which have lower PC2 than the other two tend to have lower values of $X_6$ than the other two species and higher $X_3$.
+
+Since $X_1, X_2, X_4, X_5, X_6$ are close to the periphery of circle and $X_6$ is nearly perpendicular to $X_1, X_2, X_4, X_5$, this suggests that these variables have near zero correlation with each other.
+
+```{r}
+# Correlation matrix
+(corr <- cor(X, Y))
+
+PC1 <- corr[,1]   # correlations with PC1
+PC2 <- corr[,2]   # correlations with PC2
+
+# Create plot
+plot(PC1, PC2, type = "n", xlim = c(-1, 1), ylim = c(-1, 1), 
+     xlab = "PC1", ylab = "PC2", asp = 1,
+     main = "Correlation between Xj's and PC1 and PC2")
+
+# Add unit circle
+radius <- 1
+theta <- seq(0, 2 * pi, length = 200)
+lines(x = radius * cos(theta), y = radius * sin(theta))
+
+# Add arrows from origin to each correlation point
+arrows(0, 0, PC1, PC2, length = 0.1)
+
+# Add variable names next to arrows
+text(PC1, PC2, labels = rownames(corr), pos = 2)
+```
+
+## Question 2a
+
+```{r}
+#install.packages("ICSNP")
+library(ICSNP)
+data(pulmonary)
+plot(pulmonary)
+```
+
+## Question 2b
+
+So if the squared Mahalanobis distances follow a Chi-squared distribution with df=3, then C(X) = u should follow a uniform distribution from 0 to 1 where C(.) is the chi-squared CDF and X is the squared Mahalanobis distance. Assuming this, then applying the inverse CDF of the standard normal to u will give back a standard normal distribution. 
+
+Plotting this against theoretical standard normal quantiles show that it roughly follows the standard normal distribution as the points do not deviate too much from the straight line. Tracing back it shows that our assumption that the squared Mahalanobis distances roughly follow a Chi-squared distribution with df=3 is true.
+
+```{r}
+Y <- as.matrix(pulmonary)
+Y_mean <- colMeans(Y) # sample mean vector
+S <- cov(Y)           # unbiased sample covariance matrix
+
+# Squared Mahalanobis distances
+d2 <- mahalanobis(Y, center = Y_mean, cov = S)  
+
+u <- pchisq(d2, df = 3)      # should be Uniform(0,1)
+z <- qnorm(u)                # should be Normal(0,1)
+
+qqnorm(z)
+qqline(z)
+```
+
+## Question 2c
+
+We confirm that the p-value from both methods is 0.05123, which is not significant at 0.05 level of significance. This suggests that there's insufficient evidence to reject the null hypothesis that means of the three variables are all zero.
+
+```{r}
+# Using R function 
+HotellingsT2(Y)
+```
+```{r}
+# Manually
+mu0 <- rep(0, 3)
+n <- nrow(Y)
+p <- 3
+
+d  <- Y_mean - mu0      # mean difference
+T2 <- n * t(d) %*% solve(S) %*% d  # follow T2_{p, n-1}
+T2 <- as.numeric(T2)
+
+# Calibrate to F  
+Fstat <- T2*(n - p) / ((n - 1)*p) # follow F_{p, n-p}
+(pval  <- pf(Fstat, df1 = p, df2 = n - p, lower.tail = FALSE))  # p-value
+```
+
+
